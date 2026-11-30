@@ -2,6 +2,8 @@
 
 
 #include "Character/FPSCharacter.h"
+#include "Interface/InteractableInterface.h"
+#include "Weapon/WeaponBase.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -9,7 +11,6 @@
 #include "EnhancedInputSubsystems.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "Weapon/WeaponBase.h"
 
 // Sets default values
 AFPSCharacter::AFPSCharacter()
@@ -59,21 +60,6 @@ void AFPSCharacter::BeginPlay()
 			}
 		}
 	}
-
-	if (DefaultWeaponClass && Mesh1P)
-	{
-		FActorSpawnParameters SpawnParams;
-		SpawnParams.Owner = this;
-		SpawnParams.Instigator = GetInstigator();
-
-		// 무기 액터 월드에 스폰 후 팔 메시 소켓에 장착
-		CurrentWeapon = GetWorld()->SpawnActor<AWeaponBase>(DefaultWeaponClass, FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams);
-		if (CurrentWeapon)
-		{
-			CurrentWeapon->EquipToCharacter(Mesh1P);
-		}
-	}
-
 }
 
 // Called every frame
@@ -92,6 +78,8 @@ void AFPSCharacter::Tick(float DeltaTime)
 			FirstPersonCameraComponent->SetRelativeLocation(CurrentLocation);
 		}
 	}
+
+	CheckForInteractable();
 }
 
 // Called to bind functionality to input
@@ -113,8 +101,17 @@ void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 		EIC->BindAction(SprintAction, ETriggerEvent::Completed, this, &AFPSCharacter::StopSprint);
 		// Crouch
 		EIC->BindAction(CrouchAction, ETriggerEvent::Started, this, &AFPSCharacter::ToggleCrouch);
-		// Fire
-		EIC->BindAction(FireAction, ETriggerEvent::Started, this, &AFPSCharacter::FireWeapon);
+		// Interact
+		EIC->BindAction(InteractAction, ETriggerEvent::Started, this, &AFPSCharacter::Interact);
+		// FireWeapon
+		EIC->BindAction(FireAction, ETriggerEvent::Started, this, &AFPSCharacter::StartFireWeapon);
+		EIC->BindAction(FireAction, ETriggerEvent::Completed, this, &AFPSCharacter::StopFireWeapon);
+		// Reload
+		EIC->BindAction(ReloadAction, ETriggerEvent::Started, this, &AFPSCharacter::ReloadWeapon);
+		// Slot 1
+		EIC->BindAction(EquipSlot1Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot1);
+		// Slot 2
+		EIC->BindAction(EquipSlot2Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot2);
 	}
 }
 
@@ -172,11 +169,101 @@ void AFPSCharacter::ToggleCrouch()
 	
 }
 
-// 클래스 하단에 함수 구현 추가
-void AFPSCharacter::FireWeapon()
+void AFPSCharacter::CheckForInteractable()
 {
+	if (!Controller) return;
+
+	FVector EyeLocation;
+	FRotator EyeRotation;
+	Controller->GetPlayerViewPoint(EyeLocation, EyeRotation);
+
+	FVector TraceEnd = EyeLocation + (EyeRotation.Vector() * InteractionDistance);
+
+	FHitResult HitResult;
+	FCollisionQueryParams QueryParams;
+	QueryParams.AddIgnoredActor(this);
 	if (CurrentWeapon)
 	{
-		CurrentWeapon->Fire();
+		QueryParams.AddIgnoredActor(CurrentWeapon);
+	}
+
+	bool bHit = GetWorld()->LineTraceSingleByChannel(HitResult, EyeLocation, TraceEnd, ECC_Visibility, QueryParams);
+
+	if (bHit && HitResult.GetActor() && HitResult.GetActor()->Implements<UInteractableInterface>())
+	{
+		FocusedInteractableActor = HitResult.GetActor();
+	}
+	else
+	{
+		FocusedInteractableActor = nullptr;
 	}
 }
+
+void AFPSCharacter::Interact()
+{
+	if (FocusedInteractableActor && FocusedInteractableActor->Implements<UInteractableInterface>())
+	{
+		IInteractableInterface::Execute_Interact(FocusedInteractableActor, this);
+	}
+}
+
+void AFPSCharacter::StartFireWeapon()
+{
+	if (CurrentWeapon) CurrentWeapon->StartFire();
+}
+
+void AFPSCharacter::StopFireWeapon()
+{
+	if (CurrentWeapon) CurrentWeapon->StopFire();
+}
+
+void AFPSCharacter::ReloadWeapon()
+{
+	if (CurrentWeapon) CurrentWeapon->Reload();
+}
+
+void AFPSCharacter::EquipWeapon(AWeaponBase* NewWeapon)
+{
+	if (!NewWeapon || WeaponInventory.Contains(NewWeapon)) return;
+
+	NewWeapon->EquipToCharacter(this);
+
+	if (WeaponInventory.Num() < MaxWeaponSlots)
+	{
+		const int32 NewIndex = WeaponInventory.Add(NewWeapon);
+		SwitchWeaponSlot(NewIndex);
+	}
+	else if (WeaponInventory.IsValidIndex(CurrentWeaponIndex))
+	{
+		AWeaponBase* OldWeapon = WeaponInventory[CurrentWeaponIndex];
+		if (OldWeapon)
+		{
+			OldWeapon->DropWeapon();
+		}
+		WeaponInventory[CurrentWeaponIndex] = NewWeapon;
+		CurrentWeapon = NewWeapon;
+		CurrentWeapon->SetWeaponActive(true);
+	}
+}
+
+void AFPSCharacter::EquipSlot1() { SwitchWeaponSlot(0); }
+void AFPSCharacter::EquipSlot2() { SwitchWeaponSlot(1); }
+
+void AFPSCharacter::SwitchWeaponSlot(int32 SlotIndex)
+{
+	if (!WeaponInventory.IsValidIndex(SlotIndex) || SlotIndex == CurrentWeaponIndex) return;
+
+	if (CurrentWeapon)
+	{
+		CurrentWeapon->SetWeaponActive(false);
+	}
+
+	CurrentWeaponIndex = SlotIndex;
+	CurrentWeapon = WeaponInventory[CurrentWeaponIndex];
+
+	if (CurrentWeapon)
+	{
+		CurrentWeapon->SetWeaponActive(true);
+	}
+}
+

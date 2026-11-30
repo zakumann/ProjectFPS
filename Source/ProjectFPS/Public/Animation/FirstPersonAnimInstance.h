@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Animation/AnimInstance.h"
+#include "Weapon/WeaponTypes.h"
 #include "FirstPersonAnimInstance.generated.h"
 
 class AFPSCharacter;
@@ -19,7 +20,6 @@ class PROJECTFPS_API UFirstPersonAnimInstance : public UAnimInstance
 	
 public:
 	virtual void NativeInitializeAnimation() override;
-
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 
 protected:
@@ -45,4 +45,36 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement")
 	bool bIsCrouched = false; // 앉기 상태인지
+
+	/** 무기 상태 및 애니메이션 에셋 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Weapon|Animation")
+	bool bHasWeapon = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Weapon|Animation")
+	bool bIsReloading = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Weapon|Animation")
+	EWeaponType CurrentWeaponType = EWeaponType::Unarmed;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Weapon|Animation")
+	UAnimSequence* CurrentIdleAnim;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Weapon|Animation")
+	UBlendSpace* CurrentWalkRunBlendSpace;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Weapon|Animation")
+	UAnimSequence* CurrentJumpAnim;
+
+	/** FABRIK 왼손 IK 변수 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Weapon|IK")
+	FTransform LeftHandTransform;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Weapon|IK")
+	float LeftHandIKAlpha = 0.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Weapon|IK")
+	float IKInterpSpeed = 15.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon|IK")
+	FName RightHandBoneName = FName("hand_r");
 };

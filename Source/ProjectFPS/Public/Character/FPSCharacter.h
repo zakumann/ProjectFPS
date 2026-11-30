@@ -22,8 +22,17 @@ public:
 	// Sets default values for this character's properties
 	AFPSCharacter();
 
+	UFUNCTION(BlueprintCallable, Category = "Weapon")
+	void EquipWeapon(AWeaponBase* NewWeapon);
+
 	UFUNCTION(BlueprintPure, Category = "Movement")
 	bool IsSprinting() const { return bIsSprinting; }
+
+	UFUNCTION(BlueprintPure, Category = "Weapon")
+	AWeaponBase* GetCurrentWeapon() const { return CurrentWeapon; }
+
+	UFUNCTION(BlueprintPure, Category = "Weapon")
+	USkeletalMeshComponent* GetMesh1P() const { return Mesh1P; }
 protected:
 	// Called when the game starts or when spawned
 	virtual void BeginPlay() override;
@@ -59,14 +68,19 @@ protected:
 	TObjectPtr<UInputAction> CrouchAction;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EnhancedInput")
+	TObjectPtr<UInputAction> InteractAction;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EnhancedInput")
 	TObjectPtr<UInputAction> FireAction;
 
-	// ============= Weapon classes
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon")
-	TSubclassOf<AWeaponBase> DefaultWeaponClass;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EnhancedInput")
+	TObjectPtr<UInputAction> ReloadAction;
 
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Weapon")
-	TObjectPtr<AWeaponBase> CurrentWeapon;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EnhancedInput")
+	TObjectPtr<UInputAction> EquipSlot1Action;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EnhancedInput")
+	TObjectPtr<UInputAction> EquipSlot2Action;
 
 	// ============== Move Speed
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement")
@@ -88,12 +102,37 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Camera|Crouch")
 	float CrouchInterpSpeed = 10.0f; // Smooth camera movement
 
+	/** Interaction and Weapon Inventory*/
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Interaction")
+	float InteractionDistance = 250.f;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Interaction")
+	AActor* FocusedInteractableActor;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Weapon")
+	TObjectPtr<AWeaponBase> CurrentWeapon;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Weapon")
+	TArray<TObjectPtr<AWeaponBase>> WeaponInventory;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon")
+	int32 MaxWeaponSlots = 2;
+
+	int32 CurrentWeaponIndex = -1;
+	bool bIsSprinting = false;
+
+	/** Move and Handler*/
 	void Move(const FInputActionValue& Value);
 	void Look(const FInputActionValue& Value);
 	void StartSprint();
 	void StopSprint();
 	void ToggleCrouch();
-	void FireWeapon();
-
-	bool bIsSprinting = false;
+	void CheckForInteractable();
+	void Interact();
+	void StartFireWeapon();
+	void StopFireWeapon();
+	void ReloadWeapon();
+	void EquipSlot1();
+	void EquipSlot2();
+	void SwitchWeaponSlot(int32 SlotIndex);
 };

@@ -2,10 +2,10 @@
 
 
 #include "Animation/FirstPersonAnimInstance.h"
-
 #include "Character/FPSCharacter.h"
+#include "Weapon/WeaponBase.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "Kismet/KismetMathLibrary.h"
 
 void UFirstPersonAnimInstance::NativeInitializeAnimation()
 {
@@ -34,7 +34,7 @@ void UFirstPersonAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	}
 
 	if (!OwnerCharacter || !MovementComponent) return;
-
+	// ------------------- Move
 	// 1. 수평 이동 속도 (Z축 점프/낙하 속도 제외)
 	FVector Velocity = OwnerCharacter->GetVelocity();
 	GroundSpeed = Velocity.Size2D();
@@ -48,4 +48,56 @@ void UFirstPersonAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 
 	// 4. 달리기 상태 판정 (캐릭터에서 Getter 함수를 제공받아 확인)
 	bIsSprinting = OwnerCharacter->IsSprinting();
+
+	// -------------------- Weapon and FABRIK IK
+	AWeaponBase* CurrentWeapon = OwnerCharacter->GetCurrentWeapon();
+	USkeletalMeshComponent* ArmsMesh = OwnerCharacter->GetMesh1P();
+
+	if (CurrentWeapon && CurrentWeapon->GetWeaponMesh() && ArmsMesh)
+	{
+		bHasWeapon = true;
+		CurrentWeaponType = CurrentWeapon->GetWeaponType();
+		bIsReloading = CurrentWeapon->IsReloading();
+
+		if (UWeaponAnimData* AnimData = CurrentWeapon->GetWeaponAnimData())
+		{
+			CurrentIdleAnim = AnimData->IdleAnim;
+			CurrentWalkRunBlendSpace = AnimData->WalkRunBlendSpace;
+			CurrentJumpAnim = AnimData->JumpLoopAnim;
+		}
+
+		// 재장전 중 FABRIK 일시 해제(0.f) 및 복귀(1.f)
+		const float TargetIKAlpha = bIsReloading ? 0.f : 1.f;
+		LeftHandIKAlpha = FMath::FInterpTo(LeftHandIKAlpha, TargetIKAlpha, DeltaSeconds, IKInterpSpeed);
+
+		const FName LeftSocket = CurrentWeapon->GetLeftHandSocketName();
+		if (CurrentWeapon->GetWeaponMesh()->DoesSocketExist(LeftSocket))
+		{
+			FTransform SocketWorldTransform = CurrentWeapon->GetWeaponMesh()->GetSocketTransform(LeftSocket, RTS_World);
+
+			FVector OutLocation;
+			FRotator OutRotation;
+			ArmsMesh->TransformToBoneSpace(
+				RightHandBoneName,
+				SocketWorldTransform.GetLocation(),
+				SocketWorldTransform.GetRotation().Rotator(),
+				OutLocation,
+				OutRotation
+			);
+
+			LeftHandTransform.SetLocation(OutLocation);
+			LeftHandTransform.SetRotation(OutRotation.Quaternion());
+		}
+	}
+	else
+	{
+		bHasWeapon = false;
+		CurrentWeaponType = EWeaponType::Unarmed;
+		bIsReloading = false;
+		LeftHandIKAlpha = 0.f;
+
+		CurrentIdleAnim = nullptr;
+		CurrentWalkRunBlendSpace = nullptr;
+		CurrentJumpAnim = nullptr;
+	}
 }
