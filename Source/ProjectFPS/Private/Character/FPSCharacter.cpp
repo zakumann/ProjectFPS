@@ -2,14 +2,17 @@
 
 
 #include "Character/FPSCharacter.h"
-#include "Interface/InteractableInterface.h"
 #include "Weapon/WeaponBase.h"
+#include "Weapon/WeaponDataAsset.h"
+#include "Weapon/WeaponManagerComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Engine/LocalPlayer.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "GameFramework/Controller.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
 // Sets default values
@@ -33,6 +36,8 @@ AFPSCharacter::AFPSCharacter()
 	Mesh1P->SetRelativeLocation(FVector(0.f, 0.f, -155.f));
 	Mesh1P->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
 
+	WeaponManager = CreateDefaultSubobject<UWeaponManagerComponent>("WeaponManager");
+
 	GetMesh()->SetVisibility(false);
 	GetMesh()->SetHiddenInGame(true);
 	GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -44,15 +49,15 @@ AFPSCharacter::AFPSCharacter()
 	GetCharacterMovement()->SetCrouchedHalfHeight(48.f);
 }
 
-// Called when the game starts or when spawned
-void AFPSCharacter::BeginPlay()
+void AFPSCharacter::NotifyControllerChanged()
 {
-	Super::BeginPlay();
+	Super::NotifyControllerChanged();
 
-	// EnhancedInput -> Mapping Context
-	if (APlayerController* PlayerController = Cast<APlayerController>(Controller))
+	// BeginPlay 시점엔 Controller 가 아직 없을 수 있으므로(특히 리스폰) 여기서 등록한다
+	if (const APlayerController* PlayerController = Cast<APlayerController>(Controller))
 	{
-		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PlayerController->GetLocalPlayer()))
+		if (UEnhancedInputLocalPlayerSubsystem* Subsystem =
+			ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PlayerController->GetLocalPlayer()))
 		{
 			if (FirstPersonMappingContext)
 			{
@@ -62,12 +67,22 @@ void AFPSCharacter::BeginPlay()
 	}
 }
 
+
+// Called when the game starts or when spawned
+void AFPSCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// 무기 슬롯 초기화 + 기본 무기 지급 + 자동 장착은 WeaponManager 가 처리
+	WeaponManager->Initialize(Mesh1P);
+}
+
 // Called every frame
 void AFPSCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
-	if (Mesh1P)
+	if (FirstPersonCameraComponent)
 	{
 		const float TargetZ = bIsCrouched ? CrouchEyeHeight : DefaultEyeHeight;
 		FVector CurrentLocation = FirstPersonCameraComponent->GetRelativeLocation();
@@ -78,8 +93,6 @@ void AFPSCharacter::Tick(float DeltaTime)
 			FirstPersonCameraComponent->SetRelativeLocation(CurrentLocation);
 		}
 	}
-
-	CheckForInteractable();
 }
 
 // Called to bind functionality to input
@@ -101,17 +114,16 @@ void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 		EIC->BindAction(SprintAction, ETriggerEvent::Completed, this, &AFPSCharacter::StopSprint);
 		// Crouch
 		EIC->BindAction(CrouchAction, ETriggerEvent::Started, this, &AFPSCharacter::ToggleCrouch);
-		// Interact
-		EIC->BindAction(InteractAction, ETriggerEvent::Started, this, &AFPSCharacter::Interact);
-		// FireWeapon
-		EIC->BindAction(FireAction, ETriggerEvent::Started, this, &AFPSCharacter::StartFireWeapon);
-		EIC->BindAction(FireAction, ETriggerEvent::Completed, this, &AFPSCharacter::StopFireWeapon);
-		// Reload
-		EIC->BindAction(ReloadAction, ETriggerEvent::Started, this, &AFPSCharacter::ReloadWeapon);
-		// Slot 1
-		EIC->BindAction(EquipSlot1Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot1);
-		// Slot 2
-		EIC->BindAction(EquipSlot2Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot2);
+
+		// Fire
+		EIC->BindAction(FireAction, ETriggerEvent::Started, this, &AFPSCharacter::OnFireStarted);
+		EIC->BindAction(FireAction, ETriggerEvent::Completed, this, &AFPSCharacter::OnFireCompleted);
+
+		// Equip Slots
+		if (Slot1Action) EIC->BindAction(Slot1Action, ETriggerEvent::Started, this, &AFPSCharacter::OnSelectSlot1);
+		if (Slot2Action) EIC->BindAction(Slot2Action, ETriggerEvent::Started, this, &AFPSCharacter::OnSelectSlot2);
+		if (Slot3Action) EIC->BindAction(Slot3Action, ETriggerEvent::Started, this, &AFPSCharacter::OnSelectSlot3);
+		if (Slot4Action) EIC->BindAction(Slot4Action, ETriggerEvent::Started, this, &AFPSCharacter::OnSelectSlot4);
 	}
 }
 
@@ -169,101 +181,62 @@ void AFPSCharacter::ToggleCrouch()
 	
 }
 
-void AFPSCharacter::CheckForInteractable()
+void AFPSCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
 {
-	if (!Controller) return;
+	Super::OnStartCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+	FVector Loc = FirstPersonCameraComponent->GetRelativeLocation();
+	Loc.Z += HalfHeightAdjust;   // 캡슐이 내려간 만큼 상쇄 → Tick 보간이 연속적으로 이어짐
+	FirstPersonCameraComponent->SetRelativeLocation(Loc);
+}
+void AFPSCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
+{
+	Super::OnEndCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+	FVector Loc = FirstPersonCameraComponent->GetRelativeLocation();
+	Loc.Z -= HalfHeightAdjust;
+	FirstPersonCameraComponent->SetRelativeLocation(Loc);
+}
 
-	FVector EyeLocation;
-	FRotator EyeRotation;
-	Controller->GetPlayerViewPoint(EyeLocation, EyeRotation);
+// ============== Weapon (WeaponManager 위임)
 
-	FVector TraceEnd = EyeLocation + (EyeRotation.Vector() * InteractionDistance);
+AWeaponBase* AFPSCharacter::GetCurrentWeapon() const
+{
+	return WeaponManager ? WeaponManager->GetCurrentWeapon() : nullptr;
+}
 
-	FHitResult HitResult;
-	FCollisionQueryParams QueryParams;
-	QueryParams.AddIgnoredActor(this);
-	if (CurrentWeapon)
+void AFPSCharacter::GiveWeaponFromData(UWeaponDataAsset* NewWeaponData)
+{
+	if (WeaponManager)
 	{
-		QueryParams.AddIgnoredActor(CurrentWeapon);
-	}
-
-	bool bHit = GetWorld()->LineTraceSingleByChannel(HitResult, EyeLocation, TraceEnd, ECC_Visibility, QueryParams);
-
-	if (bHit && HitResult.GetActor() && HitResult.GetActor()->Implements<UInteractableInterface>())
-	{
-		FocusedInteractableActor = HitResult.GetActor();
-	}
-	else
-	{
-		FocusedInteractableActor = nullptr;
+		WeaponManager->GiveWeapon(NewWeaponData);
 	}
 }
 
-void AFPSCharacter::Interact()
+void AFPSCharacter::EquipSlot(int32 SlotIndex)
 {
-	if (FocusedInteractableActor && FocusedInteractableActor->Implements<UInteractableInterface>())
+	if (WeaponManager)
 	{
-		IInteractableInterface::Execute_Interact(FocusedInteractableActor, this);
+		WeaponManager->EquipSlot(SlotIndex);
 	}
 }
 
-void AFPSCharacter::StartFireWeapon()
+void AFPSCharacter::OnFireStarted()
 {
-	if (CurrentWeapon) CurrentWeapon->StartFire();
-}
-
-void AFPSCharacter::StopFireWeapon()
-{
-	if (CurrentWeapon) CurrentWeapon->StopFire();
-}
-
-void AFPSCharacter::ReloadWeapon()
-{
-	if (CurrentWeapon) CurrentWeapon->Reload();
-}
-
-void AFPSCharacter::EquipWeapon(AWeaponBase* NewWeapon)
-{
-	if (!NewWeapon || WeaponInventory.Contains(NewWeapon)) return;
-
-	NewWeapon->EquipToCharacter(this);
-
-	if (WeaponInventory.Num() < MaxWeaponSlots)
+	// Stop running when start fire
+	if (bIsSprinting)
 	{
-		const int32 NewIndex = WeaponInventory.Add(NewWeapon);
-		SwitchWeaponSlot(NewIndex);
+		StopSprint();
 	}
-	else if (WeaponInventory.IsValidIndex(CurrentWeaponIndex))
+
+	if (WeaponManager)
 	{
-		AWeaponBase* OldWeapon = WeaponInventory[CurrentWeaponIndex];
-		if (OldWeapon)
-		{
-			OldWeapon->DropWeapon();
-		}
-		WeaponInventory[CurrentWeaponIndex] = NewWeapon;
-		CurrentWeapon = NewWeapon;
-		CurrentWeapon->SetWeaponActive(true);
+		WeaponManager->StartFire();
 	}
 }
 
-void AFPSCharacter::EquipSlot1() { SwitchWeaponSlot(0); }
-void AFPSCharacter::EquipSlot2() { SwitchWeaponSlot(1); }
-
-void AFPSCharacter::SwitchWeaponSlot(int32 SlotIndex)
+void AFPSCharacter::OnFireCompleted()
 {
-	if (!WeaponInventory.IsValidIndex(SlotIndex) || SlotIndex == CurrentWeaponIndex) return;
-
-	if (CurrentWeapon)
+	if (WeaponManager)
 	{
-		CurrentWeapon->SetWeaponActive(false);
-	}
-
-	CurrentWeaponIndex = SlotIndex;
-	CurrentWeapon = WeaponInventory[CurrentWeaponIndex];
-
-	if (CurrentWeapon)
-	{
-		CurrentWeapon->SetWeaponActive(true);
+		WeaponManager->StopFire();
 	}
 }
-
